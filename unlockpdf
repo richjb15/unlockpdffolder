@@ -30,7 +30,7 @@ FOLDER_PATH = "/path/to/your/folder"
 # List every password that might unlock your PDFs — the script tries each
 # one in order until one works. Add as many as you need.
 PDF_PASSWORDS = [
-    "test",
+    "password_one",
     "password_two",
     # "password_three",
 ]
