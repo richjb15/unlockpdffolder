@@ -1,0 +1,151 @@
+"""
+Folder PDF Unlocker
+--------------------
+Scans a folder (and optionally subfolders) for password-protected PDFs,
+unlocks them using a list of known passwords, and overwrites each original
+file with its unlocked version (same filename, same location).
+
+SETUP (one-time):
+    pip install --upgrade pikepdf
+
+USAGE:
+    python unlock_folder.py "/path/to/folder"
+
+    If you don't pass a folder path as an argument, it will use the
+    FOLDER_PATH set below.
+"""
+
+import os
+import sys
+import io
+import pikepdf
+
+# ───────────────────────────────────────────────────────────
+# CONFIG — edit these values
+# ───────────────────────────────────────────────────────────
+
+# Default folder to scan if none is given on the command line.
+FOLDER_PATH = "/path/to/your/folder"
+
+# List every password that might unlock your PDFs — the script tries each
+# one in order until one works. Add as many as you need.
+PDF_PASSWORDS = [
+    "password_one",
+    "password_two",
+    # "password_three",
+]
+
+# If True, also scans subfolders. If False, only the top-level folder.
+INCLUDE_SUBFOLDERS = True
+
+# ───────────────────────────────────────────────────────────
+
+
+def unlock_pdf_file(file_path, passwords):
+    """
+    Attempt to unlock a single PDF file in place.
+    Returns a status string: "unlocked", "not_locked", "failed", or "error".
+    """
+    try:
+        with open(file_path, "rb") as f:
+            pdf_bytes = f.read()
+    except Exception as e:
+        print(f"  ✗ Could not read file: {e}")
+        return "error"
+
+    # First, check if the PDF is even encrypted at all
+    try:
+        with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+            # Opened with no password — it wasn't locked to begin with
+            return "not_locked"
+    except pikepdf.PasswordError:
+        pass  # it IS encrypted — proceed to try passwords below
+    except pikepdf._core.PdfError as e:
+        print(f"  ✗ Could not parse PDF (corrupt or unsupported): {e}")
+        return "error"
+
+    # Try each password until one works
+    for pw in passwords:
+        try:
+            with pikepdf.open(io.BytesIO(pdf_bytes), password=pw) as pdf:
+                # Save to a temp file first, then replace the original.
+                # This avoids corrupting the file if something goes wrong mid-write.
+                tmp_path = file_path + ".tmp_unlocked"
+                pdf.save(tmp_path)
+            os.replace(tmp_path, file_path)  # atomic overwrite, same filename
+            print(f"  ✓ Unlocked using password: {pw!r}")
+            return "unlocked"
+        except pikepdf.PasswordError:
+            continue  # try the next password
+
+    print(f"  ✗ None of the {len(passwords)} provided password(s) worked")
+    return "failed"
+
+
+def find_pdfs(folder_path, include_subfolders):
+    """Yield full paths to every .pdf file found."""
+    if include_subfolders:
+        for root, _dirs, files in os.walk(folder_path):
+            for name in files:
+                if name.lower().endswith(".pdf"):
+                    yield os.path.join(root, name)
+    else:
+        for name in os.listdir(folder_path):
+            full_path = os.path.join(folder_path, name)
+            if os.path.isfile(full_path) and name.lower().endswith(".pdf"):
+                yield full_path
+
+
+def main():
+    folder_path = sys.argv[1] if len(sys.argv) > 1 else FOLDER_PATH
+    folder_path = os.path.expanduser(folder_path)
+
+    if not os.path.isdir(folder_path):
+        print(f"Error: folder not found: {folder_path}")
+        sys.exit(1)
+
+    if not PDF_PASSWORDS or PDF_PASSWORDS == ["password_one", "password_two"]:
+        print("Warning: PDF_PASSWORDS still contains placeholder values.")
+        print("Edit the script and add your real password(s) before running.\n")
+
+    pdf_files = list(find_pdfs(folder_path, INCLUDE_SUBFOLDERS))
+
+    if not pdf_files:
+        print(f"No PDF files found in: {folder_path}")
+        return
+
+    print(f"Found {len(pdf_files)} PDF file(s) in {folder_path}")
+    print(f"Subfolders included: {INCLUDE_SUBFOLDERS}\n")
+
+    unlocked_count = 0
+    not_locked_count = 0
+    failed_count = 0
+    error_count = 0
+
+    for file_path in pdf_files:
+        rel_path = os.path.relpath(file_path, folder_path)
+        print(f"Processing: {rel_path}")
+        result = unlock_pdf_file(file_path, PDF_PASSWORDS)
+
+        if result == "unlocked":
+            unlocked_count += 1
+        elif result == "not_locked":
+            not_locked_count += 1
+            print(f"  (already unlocked — left as-is)")
+        elif result == "failed":
+            failed_count += 1
+        else:
+            error_count += 1
+
+    print("\n" + "=" * 50)
+    print("SUMMARY")
+    print("=" * 50)
+    print(f"  Unlocked and replaced : {unlocked_count}")
+    print(f"  Already unlocked      : {not_locked_count}")
+    print(f"  Failed (no password matched) : {failed_count}")
+    print(f"  Errors (unreadable/corrupt)  : {error_count}")
+    print(f"  Total scanned         : {len(pdf_files)}")
+
+
+if __name__ == "__main__":
+    main()
